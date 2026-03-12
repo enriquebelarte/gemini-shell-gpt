@@ -2,44 +2,22 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Dict, Generator, List, Optional
 
+from google import genai
+from google.genai import types
+
 from ..cache import Cache
 from ..config import cfg
 from ..function import get_function
 from ..printer import MarkdownPrinter, Printer, TextPrinter
 from ..role import DefaultRoles, SystemRole
 
-completion: Callable[..., Any] = lambda *args, **kwargs: Generator[Any, None, None]
-
-base_url = cfg.get("API_BASE_URL")
-use_litellm = cfg.get("USE_LITELLM") == "true"
-additional_kwargs = {
-    "timeout": int(cfg.get("REQUEST_TIMEOUT")),
-    "api_key": cfg.get("OPENAI_API_KEY"),
-    "base_url": None if base_url == "default" else base_url,
-}
-
-if use_litellm:
-    import litellm  # type: ignore
-
-    completion = litellm.completion
-    litellm.suppress_debug_info = True
-    additional_kwargs.pop("api_key")
-else:
-    from openai import OpenAI
-
-    client = OpenAI(**additional_kwargs)  # type: ignore
-    completion = client.chat.completions.create
-    additional_kwargs = {}
-
+client = genai.Client(api_key=cfg.get("GEMINI_API_KEY"))
 
 class Handler:
     cache = Cache(int(cfg.get("CACHE_LENGTH")), Path(cfg.get("CACHE_PATH")))
 
     def __init__(self, role: SystemRole, markdown: bool) -> None:
         self.role = role
-
-        api_base_url = cfg.get("API_BASE_URL")
-        self.base_url = None if api_base_url == "default" else api_base_url
         self.timeout = int(cfg.get("REQUEST_TIMEOUT"))
 
         self.markdown = "APPLY MARKDOWN" in self.role.role and markdown
@@ -53,46 +31,70 @@ class Handler:
             else TextPrinter(self.color)
         )
 
-    def make_messages(self, prompt: str) -> List[Dict[str, str]]:
+    def make_messages(self, prompt: str) -> List[Dict[str, Any]]:
         raise NotImplementedError
 
     def handle_function_call(
         self,
-        messages: List[dict[str, Any]],
-        tool_call_id: str,
+        messages: List[Dict[str, Any]],
         name: str,
-        arguments: str,
+        arguments: Dict[str, Any],
     ) -> Generator[str, None, None]:
         # Add assistant message with tool call
         messages.append(
             {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [
-                    {
-                        "id": tool_call_id,
-                        "type": "function",
-                        "function": {"name": name, "arguments": arguments},
-                    }
-                ],
+                "role": "model",
+                "tool_calls": [{"name": name, "arguments": arguments}],
             }
         )
 
-        if messages and messages[-1]["role"] == "assistant":
+        if messages and messages[-1].get("role") in ("model", "assistant"):
             yield "\n"
 
-        dict_args = json.loads(arguments)
-        joined_args = ", ".join(f'{k}="{v}"' for k, v in dict_args.items())
+        joined_args = ", ".join(f'{k}="{v}"' for k, v in arguments.items())
         yield f"> @FunctionCall `{name}({joined_args})` \n\n"
 
-        result = get_function(name)(**dict_args)
+        result = get_function(name)(**arguments)
         if cfg.get("SHOW_FUNCTIONS_OUTPUT") == "true":
             yield f"```text\n{result}\n```\n"
 
         # Add tool response message
         messages.append(
-            {"role": "tool", "content": result, "tool_call_id": tool_call_id}
+            {
+                "role": "tool",
+                "name": name,
+                "content": result
+            }
         )
+
+    def _convert_messages_to_contents(self, messages: List[Dict[str, Any]]) -> List[types.Content]:
+        contents = []
+        for msg in messages:
+            role = msg.get("role")
+            if role == "system":
+                continue
+            elif role == "user":
+                contents.append(types.Content(role="user", parts=[types.Part.from_text(text=msg["content"])]))
+            elif role in ("assistant", "model"):
+                if "tool_calls" in msg:
+                    parts = []
+                    for tc in msg["tool_calls"]:
+                        parts.append(types.Part.from_function_call(name=tc["name"], args=tc["arguments"]))
+                    contents.append(types.Content(role="model", parts=parts))
+                else:
+                    contents.append(types.Content(role="model", parts=[types.Part.from_text(text=msg["content"])]))
+            elif role == "tool":
+                contents.append(types.Content(
+                    role="user",
+                    parts=[types.Part.from_function_response(name=msg["name"], response={"result": msg["content"]})]
+                ))
+        return contents
+
+    def _extract_system_instruction(self, messages: List[Dict[str, Any]]) -> Optional[str]:
+        for msg in messages:
+            if msg.get("role") == "system":
+                return msg["content"]
+        return None
 
     @cache
     def get_completion(
@@ -101,56 +103,45 @@ class Handler:
         temperature: float,
         top_p: float,
         messages: List[Dict[str, Any]],
-        functions: Optional[List[Dict[str, str]]],
+        functions: Optional[List[Dict[str, Any]]],
     ) -> Generator[str, None, None]:
-        tool_call_id = name = arguments = ""
         is_shell_role = self.role.name == DefaultRoles.SHELL.value
         is_code_role = self.role.name == DefaultRoles.CODE.value
         is_dsc_shell_role = self.role.name == DefaultRoles.DESCRIBE_SHELL.value
         if is_shell_role or is_code_role or is_dsc_shell_role:
             functions = None
 
+        tools = None
         if functions:
-            additional_kwargs["tool_choice"] = "auto"
-            additional_kwargs["tools"] = functions
-            additional_kwargs["parallel_tool_calls"] = False
+            tools = [types.Tool(function_declarations=[
+                types.FunctionDeclaration(**func) for func in functions
+            ])]
 
-        response = completion(
-            model=model,
+        system_instruction = self._extract_system_instruction(messages)
+        contents = self._convert_messages_to_contents(messages)
+
+        config = types.GenerateContentConfig(
             temperature=temperature,
             top_p=top_p,
-            messages=messages,
-            stream=True,
-            **additional_kwargs,
+            tools=tools,
+            system_instruction=system_instruction,
+        )
+
+        response_stream = client.models.generate_content_stream(
+            model=model,
+            contents=contents,
+            config=config,
         )
 
         try:
-            for chunk in response:
-                if not chunk.choices:
-                    continue
-                delta = chunk.choices[0].delta
-
-                # LiteLLM uses dict instead of Pydantic object like OpenAI does.
-                tool_calls = (
-                    delta.get("tool_calls") if use_litellm else delta.tool_calls
-                )
-                if tool_calls:
-                    for tool_call in tool_calls:
-                        if use_litellm:
-                            # TODO: test.
-                            tool_call_id = tool_call.get("id") or tool_call_id
-                            name = tool_call.get("function", {}).get("name") or name
-                            arguments += tool_call.get("function", {}).get(
-                                "arguments", ""
-                            )
-                        else:
-                            tool_call_id = tool_call.id or tool_call_id
-                            name = tool_call.function.name or name
-                            arguments += tool_call.function.arguments or ""
-                if chunk.choices[0].finish_reason == "tool_calls":
-                    yield from self.handle_function_call(
-                        messages, tool_call_id, name, arguments
-                    )
+            for chunk in response_stream:
+                if chunk.function_calls:
+                    for function_call in chunk.function_calls:
+                        yield from self.handle_function_call(
+                            messages,
+                            function_call.name,
+                            function_call.args
+                        )
                     yield from self.get_completion(
                         model=model,
                         temperature=temperature,
@@ -160,10 +151,10 @@ class Handler:
                         caching=False,
                     )
                     return
-
-                yield delta.content or ""
+                if chunk.text:
+                    yield chunk.text
         except KeyboardInterrupt:
-            response.close()
+            pass
 
     def handle(
         self,
@@ -172,7 +163,7 @@ class Handler:
         temperature: float,
         top_p: float,
         caching: bool,
-        functions: Optional[List[Dict[str, str]]] = None,
+        functions: Optional[List[Dict[str, Any]]] = None,
         **kwargs: Any,
     ) -> str:
         disable_stream = cfg.get("DISABLE_STREAMING") == "true"

@@ -10,7 +10,7 @@ from click.types import Choice
 from prompt_toolkit import PromptSession
 
 from sgpt.config import cfg
-from sgpt.function import get_openai_schemas
+from sgpt.function import get_gemini_tools
 from sgpt.handlers.chat_handler import ChatHandler
 from sgpt.handlers.default_handler import DefaultHandler
 from sgpt.handlers.repl_handler import ReplHandler
@@ -77,7 +77,7 @@ def main(
         rich_help_panel="Assistance Options",
     ),
     functions: bool = typer.Option(
-        cfg.get("OPENAI_USE_FUNCTIONS") == "true",
+        cfg.get("GEMINI_USE_FUNCTIONS") == "true",
         help="Allow function calls.",
         rich_help_panel="Assistance Options",
     ),
@@ -206,7 +206,7 @@ def main(
         else SystemRole.get(role)
     )
 
-    function_schemas = (get_openai_schemas() or None) if functions else None
+    function_schemas = (get_gemini_tools() or None) if functions else None
 
     if repl:
         # Will be in infinite loop here until user exits with Ctrl+C.

@@ -18,7 +18,7 @@ CHAT_CACHE_PATH = Path(cfg.get("CHAT_CACHE_PATH"))
 
 class ChatSession:
     """
-    This class is used as a decorator for OpenAI chat API requests.
+    This class is used as a decorator for Gemini chat API requests.
     The ChatSession class caches chat messages and keeps track of the
     conversation history. It is designed to store cached messages
     in a specified directory and in JSON format.
@@ -57,7 +57,7 @@ class ChatSession:
             for word in func(*args, **kwargs):
                 response_text += word
                 yield word
-            previous_messages.append({"role": "assistant", "content": response_text})
+            previous_messages.append({"role": "model", "content": response_text})
             self._write(kwargs["messages"], chat_id)
 
         return wrapper
@@ -136,7 +136,7 @@ class ChatHandler(Handler):
         if "APPLY MARKDOWN" in cls.initial_message(chat_id) and markdown:
             theme = cfg.get("CODE_THEME")
             for message in cls.chat_session.get_messages(chat_id):
-                if message.startswith("assistant:"):
+                if message.startswith("model:"):
                     Console().print(Markdown(message, code_theme=theme))
                 else:
                     typer.secho(message, fg=color)
