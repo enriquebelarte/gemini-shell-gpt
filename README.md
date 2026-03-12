@@ -1,8 +1,6 @@
 # ShellGPT
 A command-line productivity tool powered by Google Gemini large language models (LLM). This command-line tool offers streamlined generation of **shell commands, code snippets, documentation**, eliminating the need for external resources (like Google search). Supports Linux, macOS, Windows and compatible with all major Shells like PowerShell, CMD, Bash, Zsh, etc.
 
-https://github.com/TheR1D/shell_gpt/assets/16740832/721ddb19-97e7-428f-a0ee-107d027ddd59
-
 ## Installation
 ```shell
 pip install shell-gpt
