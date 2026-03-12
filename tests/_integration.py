@@ -2,7 +2,7 @@
 This test module will execute real commands using shell.
 This means it will call sgpt.py with command line arguments.
 Make sure you have your API key in place ~/.cfg/shell_gpt/.sgptrc
-or ENV variable OPENAI_API_KEY.
+or ENV variable GEMINI_API_KEY.
 It is useful for quick tests, saves a bit time.
 """
 
@@ -35,9 +35,9 @@ class TestShellGpt(TestCase):
         # Response streaming should be enabled for these tests.
         assert cfg.get("DISABLE_STREAMING") == "false"
         # ShellGPT optimised and tested with gpt-4 turbo.
-        assert cfg.get("DEFAULT_MODEL") == "gpt-4o"
+        assert cfg.get("DEFAULT_MODEL") == "gemini-2.5-flash"
         # Make sure we will not call any functions.
-        assert cfg.get("OPENAI_USE_FUNCTIONS") == "false"
+        assert cfg.get("GEMINI_USE_FUNCTIONS") == "false"
 
     @staticmethod
     def get_arguments(prompt, **kwargs):
@@ -78,7 +78,7 @@ class TestShellGpt(TestCase):
 
     def test_code(self):
         """
-        This test will request from OpenAI API a python code to make CLI app,
+        This test will request from Gemini API a python code to make CLI app,
         which will be written to a temp file, and then it will be executed
         in shell with two positional int arguments. As the output we are
         expecting the result of multiplying them.

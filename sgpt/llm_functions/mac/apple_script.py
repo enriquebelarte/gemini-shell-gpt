@@ -30,18 +30,15 @@ class Function(BaseModel):
             return f"Error: {e}"
 
     @classmethod
-    def openai_schema(cls) -> Dict[str, Any]:
-        """Generate OpenAI function schema from Pydantic model."""
+    def gemini_schema(cls) -> Dict[str, Any]:
+        """Generate Gemini function schema from Pydantic model."""
         schema = cls.model_json_schema()
         return {
-            "type": "function",
-            "function": {
-                "name": "execute_apple_script",
-                "description": cls.__doc__.strip() if cls.__doc__ else "",
-                "parameters": {
-                    "type": "object",
-                    "properties": schema.get("properties", {}),
-                    "required": schema.get("required", []),
-                },
+            "name": "execute_apple_script",
+            "description": cls.__doc__.strip() if cls.__doc__ else "",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": schema.get("properties", {}),
+                "required": schema.get("required", []),
             },
         }

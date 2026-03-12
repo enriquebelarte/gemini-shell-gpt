@@ -12,16 +12,16 @@ class Function:
     def __init__(self, path: str):
         module = self._read(path)
         self._function = module.Function.execute
-        self._openai_schema = module.Function.openai_schema()
-        self._name = self._openai_schema["function"]["name"]
+        self._gemini_schema = module.Function.gemini_schema()
+        self._name = self._gemini_schema["name"]
 
     @property
     def name(self) -> str:
         return self._name  # type: ignore
 
     @property
-    def openai_schema(self) -> dict[str, Any]:
-        return self._openai_schema  # type: ignore
+    def gemini_schema(self) -> dict[str, Any]:
+        return self._gemini_schema  # type: ignore
 
     @property
     def execute(self) -> Callable[..., str]:
@@ -43,15 +43,15 @@ class Function:
             raise TypeError(
                 f"Function {module_name} must have an 'execute' classmethod"
             )
-        if not hasattr(module.Function, "openai_schema"):
+        if not hasattr(module.Function, "gemini_schema"):
             raise TypeError(
-                f"Function {module_name} must have an 'openai_schema' classmethod"
+                f"Function {module_name} must have a 'gemini_schema' classmethod"
             )
 
         return module
 
 
-functions_folder = Path(cfg.get("OPENAI_FUNCTIONS_PATH"))
+functions_folder = Path(cfg.get("GEMINI_FUNCTIONS_PATH"))
 functions_folder.mkdir(parents=True, exist_ok=True)
 functions = [Function(str(path)) for path in functions_folder.glob("*.py")]
 
@@ -63,5 +63,5 @@ def get_function(name: str) -> Callable[..., Any]:
     raise ValueError(f"Function {name} not found")
 
 
-def get_openai_schemas() -> List[Dict[str, Any]]:
-    return [function.openai_schema for function in functions]
+def get_gemini_tools() -> List[Dict[str, Any]]:
+    return [function.gemini_schema for function in functions]
